@@ -23,9 +23,24 @@
       "purpose": "@prog_python"
     },
     {
+      "name": "pactl",
+      "optional": true,
+      "purpose": "@prog_pactl"
+    },
+    {
+      "name": "xdg-open",
+      "optional": true,
+      "purpose": "@prog_xdgopen"
+    },
+    {
       "name": "ffmpeg",
       "optional": true,
       "purpose": "@prog_ffmpeg"
+    },
+    {
+      "name": "gio",
+      "optional": true,
+      "purpose": "@prog_gio"
     }
   ],
   "contributes": {
@@ -42,7 +57,7 @@
         "id": "replay",
         "file": "ReplayPopup.qml",
         "width": 390,
-        "height": 550
+        "height": 560
       }
     ],
     "menuItems": [

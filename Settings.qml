@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import qs
 import qs.sdk
 import qs.reusables
 import "ReplayHelpers.js" as RH
@@ -9,21 +8,48 @@ SettingsPage {
     id: root
 
     readonly property var main: plugin ? plugin.main : null
+    readonly property var th: plugin ? plugin.theme : null
 
     property bool recording: false
     property int draftDuration: 30
 
     spacing: plugin ? plugin.s(6) : 6
 
-    Component.onCompleted: {
-        if (main) {
-            main.refreshHotkeyInfo();
-            draftDuration = main.durationSec;
-        }
+    function ps(v) {
+        return plugin ? Math.round(plugin.s(v)) : Math.round(v);
     }
 
     function tr(key, fb) {
         return (plugin && plugin.t) ? plugin.t(key, fb) : fb;
+    }
+
+    readonly property var monitorValues: {
+        var vals = ["auto", "screen"];
+        var list = (main && main.availableMonitors) ? main.availableMonitors : [];
+        for (var i = 0; i < list.length; i++) {
+            if (vals.indexOf(list[i]) < 0) vals.push(list[i]);
+        }
+        return vals;
+    }
+
+    readonly property var monitorOptions: {
+        var opts = [
+            root.tr("mon_auto", "Auto (focused screen)"),
+            root.tr("mon_all", "All screens")
+        ];
+        var list = (main && main.availableMonitors) ? main.availableMonitors : [];
+        for (var i = 0; i < list.length; i++) {
+            opts.push(list[i]);
+        }
+        return opts;
+    }
+
+    Component.onCompleted: {
+        if (main) {
+            main.refreshHotkeyInfo();
+            draftDuration = main.durationSec;
+            setDurPicker.value = draftDuration;
+        }
     }
 
     function _handleKey(ev) {
@@ -42,12 +68,21 @@ SettingsPage {
         if (ev.modifiers & Qt.AltModifier) mods.push("Alt");
         if (ev.modifiers & Qt.ShiftModifier) mods.push("Shift");
 
+        if (mods.length === 0 && !RH.isSafeBareKey(keyName)) {
+            if (main) {
+                main.setHotkeyValidationError(
+                    root.tr("bind_needs_modifier", "Add a modifier (Alt, Ctrl, Super, Shift) or use F1–F12.")
+                );
+            }
+            root.recording = false;
+            return;
+        }
+
         var combo = mods.length > 0 ? (mods.join("+") + "+" + keyName) : keyName;
         root.recording = false;
         if (main) {
-            var sec = RH.clampDuration(setSecInput.text);
+            var sec = RH.clampDuration(Math.round(setDurPicker.value));
             root.draftDuration = sec;
-            setSecInput.text = String(sec);
             main.addBind(combo, sec);
         }
     }
@@ -81,50 +116,22 @@ SettingsPage {
         }
 
         RowLayout {
-            spacing: Math.round(Scaler.s(6))
+            spacing: root.ps(6)
             visible: !!(main && main.hotkeySupported)
 
-            Rectangle {
-                implicitWidth: Math.round(Scaler.s(70))
-                implicitHeight: Math.round(Scaler.s(32))
-                radius: ThemeBackend.borderRadius
-                color: ThemeBackend.surface1
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: Math.round(Scaler.s(8))
-                    anchors.rightMargin: Math.round(Scaler.s(8))
-                    spacing: 2
-
-                    TextInput {
-                        id: setSecInput
-                        Layout.fillWidth: true
-                        text: String(root.draftDuration)
-                        color: ThemeBackend.text
-                        font.family: ThemeBackend.fontFamily
-                        font.pixelSize: Math.round(Scaler.s(12))
-                        font.bold: true
-                        horizontalAlignment: TextInput.AlignRight
-                        verticalAlignment: TextInput.AlignVCenter
-                        selectByMouse: true
-                        validator: IntValidator { bottom: 5; top: 300 }
-                        onTextEdited: {
-                            var n = parseInt(text, 10);
-                            if (!isNaN(n) && n >= 5 && n <= 300) root.draftDuration = n;
-                        }
-                        onEditingFinished: {
-                            root.draftDuration = RH.clampDuration(text);
-                            text = String(root.draftDuration);
-                        }
-                    }
-
-                    PluginText {
-                        text: root.tr("unit_s", "s")
-                        textFormat: Text.PlainText
-                        font.pixelSize: Math.round(Scaler.s(11))
-                        color: ThemeBackend.subtext0
-                    }
-                }
+            PluginNumber {
+                id: setDurPicker
+                plugin: root.plugin
+                implicitWidth: root.ps(120)
+                implicitHeight: root.ps(32)
+                from: 5
+                to: 300
+                stepSize: 5
+                decimals: 0
+                suffix: root.tr("unit_s", "s")
+                value: root.draftDuration
+                accentColor: root.th ? root.th.blue : "#89b4fa"
+                onTriggered: root.draftDuration = RH.clampDuration(Math.round(value))
             }
 
             PluginButton {
@@ -133,8 +140,8 @@ SettingsPage {
                 text: root.recording
                     ? root.tr("bind_press", "Press keys…")
                     : root.tr("bind_add_btn", "Add hotkey")
-                accentColor: root.recording ? ThemeBackend.mauve : ThemeBackend.blue
-                textColor: ThemeBackend.crust
+                accentColor: root.recording ? (root.th ? root.th.mauve : "#cba6f7") : (root.th ? root.th.blue : "#89b4fa")
+                textColor: root.th ? root.th.crust : "#11111b"
                 onClicked: {
                     root.recording = !root.recording;
                     if (root.recording) keyCatcher.forceActiveFocus();
@@ -157,17 +164,36 @@ SettingsPage {
 
             PluginIconButton {
                 icon: "󰆴"
-                size: Math.round(Scaler.s(32))
-                iconFontSize: Math.round(Scaler.s(14))
-                accentColor: ThemeBackend.surface1
-                textColor: ThemeBackend.red
+                size: root.ps(32)
+                iconFontSize: root.ps(14)
+                accentColor: root.th ? root.th.surface1 : "#45475a"
+                textColor: root.th ? root.th.red : "#f38ba8"
                 enabled: !(main && main.hotkeyBusy)
                 onClicked: if (main) main.removeBind(modelData.combo)
             }
         }
     }
 
-    // --- 2. Default replay duration ---
+    // --- 2. Monitor selection ---
+    SettingsRow {
+        Layout.fillWidth: true
+        searchable: false
+        wrapText: true
+        bottomSpacing: 0
+        title: root.tr("set_monitor", "Capture screen")
+        description: root.tr("set_monitor_desc", "Which monitor to record in the rolling replay buffer.")
+
+        PluginDropdown {
+            plugin: root.plugin
+            implicitWidth: root.ps(190)
+            settingKey: "monitor"
+            defaultValue: "auto"
+            values: root.monitorValues
+            options: root.monitorOptions
+        }
+    }
+
+    // --- 3. Default replay duration ---
     SettingsRow {
         Layout.fillWidth: true
         searchable: false
@@ -178,7 +204,7 @@ SettingsPage {
 
         PluginDropdown {
             plugin: root.plugin
-            implicitWidth: Math.round(Scaler.s(180))
+            implicitWidth: root.ps(180)
             settingKey: "duration"
             defaultValue: "30"
             values: ["15", "30", "45", "60", "90", "120", "180", "300"]
@@ -195,7 +221,7 @@ SettingsPage {
         }
     }
 
-    // --- 3. Buffer storage ---
+    // --- 4. Buffer storage ---
     SettingsRow {
         Layout.fillWidth: true
         searchable: false
@@ -206,7 +232,7 @@ SettingsPage {
 
         PluginDropdown {
             plugin: root.plugin
-            implicitWidth: Math.round(Scaler.s(180))
+            implicitWidth: root.ps(180)
             settingKey: "storage"
             defaultValue: "ram"
             values: ["ram", "disk"]
@@ -217,7 +243,7 @@ SettingsPage {
         }
     }
 
-    // --- 4. Frame rate ---
+    // --- 5. Frame rate ---
     SettingsRow {
         Layout.fillWidth: true
         searchable: false
@@ -228,7 +254,7 @@ SettingsPage {
 
         PluginDropdown {
             plugin: root.plugin
-            implicitWidth: Math.round(Scaler.s(140))
+            implicitWidth: root.ps(140)
             settingKey: "fps"
             defaultValue: "60"
             values: ["30", "60", "120"]
@@ -236,7 +262,7 @@ SettingsPage {
         }
     }
 
-    // --- 5. Quality ---
+    // --- 6. Quality ---
     SettingsRow {
         Layout.fillWidth: true
         searchable: false
@@ -247,7 +273,7 @@ SettingsPage {
 
         PluginDropdown {
             plugin: root.plugin
-            implicitWidth: Math.round(Scaler.s(180))
+            implicitWidth: root.ps(180)
             settingKey: "quality"
             defaultValue: "very_high"
             values: ["medium", "high", "very_high", "ultra"]
@@ -260,7 +286,7 @@ SettingsPage {
         }
     }
 
-    // --- 6. Output folder ---
+    // --- 7. Output folder ---
     SettingsRow {
         Layout.fillWidth: true
         searchable: false
@@ -276,7 +302,7 @@ SettingsPage {
         }
     }
 
-    // --- 7. Desktop audio ---
+    // --- 8. Desktop audio ---
     SettingsRow {
         Layout.fillWidth: true
         searchable: false
@@ -289,11 +315,11 @@ SettingsPage {
             plugin: root.plugin
             settingKey: "recordDesktopAudio"
             defaultValue: true
-            accentColor: ThemeBackend.blue
+            accentColor: root.th ? root.th.blue : "#89b4fa"
         }
     }
 
-    // --- 8. Microphone ---
+    // --- 9. Microphone ---
     SettingsRow {
         Layout.fillWidth: true
         searchable: false
@@ -306,11 +332,11 @@ SettingsPage {
             plugin: root.plugin
             settingKey: "recordMic"
             defaultValue: false
-            accentColor: ThemeBackend.blue
+            accentColor: root.th ? root.th.blue : "#89b4fa"
         }
     }
 
-    // --- 9. Autostart ---
+    // --- 10. Autostart ---
     SettingsRow {
         Layout.fillWidth: true
         searchable: false
@@ -323,11 +349,11 @@ SettingsPage {
             plugin: root.plugin
             settingKey: "autostart"
             defaultValue: false
-            accentColor: ThemeBackend.blue
+            accentColor: root.th ? root.th.blue : "#89b4fa"
         }
     }
 
-    // --- 10. Notify on save ---
+    // --- 11. Notify on save ---
     SettingsRow {
         Layout.fillWidth: true
         searchable: false
@@ -340,7 +366,7 @@ SettingsPage {
             plugin: root.plugin
             settingKey: "notifyOnSave"
             defaultValue: true
-            accentColor: ThemeBackend.blue
+            accentColor: root.th ? root.th.blue : "#89b4fa"
         }
     }
 }

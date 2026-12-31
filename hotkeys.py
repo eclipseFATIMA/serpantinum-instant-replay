@@ -19,6 +19,10 @@ PLUGIN_ID = "eclipsefatima.instant-replay"
 
 _VALID_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 _VALID_MODS = ("Super", "Ctrl", "Alt", "Shift")
+_SAFE_BARE_KEYS = frozenset({
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    "Print", "Pause", "Insert", "Delete", "Home", "End", "Page_Up", "Page_Down", "Menu",
+})
 
 
 def out_json(payload):
@@ -64,7 +68,7 @@ def _run_ok(cmd, timeout=3.0):
 def _parse_hotkey(combo):
     raw = str(combo or "").strip()
     if not raw:
-        return [], ""
+        return [], "", "empty"
     parts = [p.strip() for p in raw.split("+") if p.strip()]
     mods = []
     key = ""
@@ -84,8 +88,10 @@ def _parse_hotkey(combo):
             key = p
     mods = [m for m in _VALID_MODS if m in mods]
     if not key or not _VALID_KEY_RE.match(key):
-        return [], ""
-    return mods, key
+        return [], "", "invalid_key"
+    if not mods and key not in _SAFE_BARE_KEYS:
+        return [], "", "needs_modifier"
+    return mods, key, ""
 
 
 def _clamp_duration(val):
@@ -106,7 +112,10 @@ def _atomic_write_text(path, content):
             mode = os.stat(real_path).st_mode & 0o777
         except OSError:
             mode = None
-        shutil.copy2(real_path, real_path + ".bak")
+        bak_path = real_path + ".bak"
+        # Preserve the original untouched user config backup on first edit only
+        if not os.path.exists(bak_path):
+            shutil.copy2(real_path, bak_path)
     fd, tmp_path = tempfile.mkstemp(prefix=".ir-hk-", dir=parent_dir)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -126,17 +135,32 @@ def _atomic_write_text(path, content):
 
 
 def _strip_managed_block(lines):
+    """Remove only a well-formed start..end block. If end marker is missing,
+    remove only the orphaned start marker and immediately following plugin lines
+    so unrelated user config lines are never deleted."""
     out = []
-    in_block = False
-    for ln in lines:
-        if BLOCK_START in ln:
-            in_block = True
+    i = 0
+    n = len(lines)
+    while i < n:
+        if BLOCK_START in lines[i]:
+            end_idx = -1
+            for j in range(i + 1, n):
+                if BLOCK_END in lines[j]:
+                    end_idx = j
+                    break
+            if end_idx >= 0:
+                i = end_idx + 1
+                continue
+            # Orphaned start marker: only drop it and contiguous lines for this plugin
+            i += 1
+            while i < n and PLUGIN_ID in lines[i]:
+                i += 1
             continue
-        if BLOCK_END in ln:
-            in_block = False
+        if BLOCK_END in lines[i]:
+            i += 1
             continue
-        if not in_block:
-            out.append(ln)
+        out.append(lines[i])
+        i += 1
     while out and out[-1].strip() == "":
         out.pop()
     return out
@@ -203,17 +227,27 @@ def _kdl_find_binds_block(lines):
 
 
 def _norm_combo_key(combo_str):
-    parts = [p.strip().lower() for p in str(combo_str or "").split("+") if p.strip()]
+    parts = [p.strip().lower() for p in re.split(r"[\+\s]+", str(combo_str or "").strip()) if p.strip()]
+    key_aliases = {
+        "prior": "page_up",
+        "next": "page_down",
+        "return": "return",
+        "enter": "return",
+    }
     mapped = []
     for p in parts:
-        if p in ("mod", "mod4", "super", "meta", "win"):
+        if p in ("none", ""):
+            continue
+        if p in ("mod", "mod4", "$mod", "super", "meta", "win", "logo"):
             mapped.append("super")
         elif p in ("ctrl", "control"):
             mapped.append("ctrl")
         elif p in ("alt", "mod1"):
             mapped.append("alt")
+        elif p == "shift":
+            mapped.append("shift")
         else:
-            mapped.append(p)
+            mapped.append(key_aliases.get(p, p))
     if len(mapped) <= 1:
         return "+".join(mapped)
     return "+".join(sorted(mapped[:-1]) + [mapped[-1]])
@@ -261,6 +295,69 @@ def _toml_has_duplicate_key(lines, start_idx, end_idx, combo_str):
     return False
 
 
+def _mango_has_duplicate_key(lines, mods, key):
+    want = _norm_combo_key("+".join(mods + [_mango_key(key)]))
+    for ln in lines:
+        s = ln.split("#", 1)[0].strip()
+        m = re.match(r"^bind[a-z]*\s*=\s*([^,]+),([^,]+),", s, re.IGNORECASE)
+        if m:
+            raw_mods = m.group(1).strip()
+            raw_key = m.group(2).strip()
+            existing = _norm_combo_key(f"{raw_mods}+{raw_key}")
+            if existing == want:
+                return True
+    return False
+
+
+def _hypr_lua_has_duplicate_key(lines, mods, key):
+    want = _norm_combo_key("+".join(mods + [_mango_key(key)]))
+    for ln in lines:
+        s = ln.split("--", 1)[0].strip()
+        m = re.search(r'\bhl\.bind\w*\s*\(\s*["\']([^"\']+)["\']', s)
+        if m and _norm_combo_key(m.group(1)) == want:
+            return True
+    return False
+
+
+def _hypr_conf_has_duplicate_key(lines, mods, key):
+    want = _norm_combo_key("+".join(mods + [_mango_key(key)]))
+    # Resolve $mainMod variable if defined in hyprland.conf
+    main_mod = "SUPER"
+    for ln in lines:
+        s = ln.split("#", 1)[0].strip()
+        mm = re.match(r"^\$mainMod\s*=\s*(\S+)", s)
+        if mm:
+            main_mod = mm.group(1).strip()
+    for ln in lines:
+        s = ln.split("#", 1)[0].strip()
+        m = re.match(r"^bind[a-z]*\s*=\s*([^,]*),([^,]+),", s, re.IGNORECASE)
+        if m:
+            raw_mods = m.group(1).strip().replace("$mainMod", main_mod)
+            raw_key = m.group(2).strip()
+            existing = _norm_combo_key(f"{raw_mods} {raw_key}")
+            if existing == want:
+                return True
+    return False
+
+
+def _sway_has_duplicate_key(lines, mods, key):
+    want = _norm_combo_key("+".join(mods + [_sway_key(key)]))
+    mod_var = "Mod4"
+    for ln in lines:
+        s = ln.split("#", 1)[0].strip()
+        mm = re.match(r"^set\s+\$mod\s+(\S+)", s)
+        if mm:
+            mod_var = mm.group(1).strip()
+    for ln in lines:
+        s = ln.split("#", 1)[0].strip()
+        m = re.match(r"^bindsym\s+(?:--[a-z-]+\s+)*(\S+)\s+", s)
+        if m:
+            combo_raw = m.group(1).replace("$mod", mod_var)
+            if _norm_combo_key(combo_raw) == want:
+                return True
+    return False
+
+
 def _mango_key(key):
     m = {"Space": "space", "Page_Up": "Prior", "Page_Down": "Next"}
     return m.get(key, key.upper() if len(key) == 1 else key)
@@ -285,15 +382,16 @@ def _find_wm_keybinds_file(wm):
         ):
             if os.path.exists(p):
                 return p, "mango"
-        return os.path.join(home, ".config/mango/config/keybinds.conf"), "mango"
+        return "", "mango"
     if wm == "hyprland":
-        lua_p = os.path.join(home, ".config/hypr/config/keybinds.lua")
-        if os.path.exists(lua_p):
-            return lua_p, "hypr_lua"
-        conf_p = os.path.join(home, ".config/hypr/hyprland.conf")
-        if os.path.exists(conf_p):
-            return conf_p, "hypr_conf"
-        return lua_p, "hypr_lua"
+        for p, fmt in (
+            (os.path.join(home, ".config/hypr/config/keybinds.lua"), "hypr_lua"),
+            (os.path.join(home, ".config/hypr/hyprland.lua"), "hypr_lua"),
+            (os.path.join(home, ".config/hypr/hyprland.conf"), "hypr_conf"),
+        ):
+            if os.path.exists(p):
+                return p, fmt
+        return "", "hypr_conf"
     if wm == "niri":
         for p in (
             os.path.join(home, ".config/niri/config/keybinds.kdl"),
@@ -301,7 +399,7 @@ def _find_wm_keybinds_file(wm):
         ):
             if os.path.exists(p):
                 return p, "niri"
-        return os.path.join(home, ".config/niri/config/keybinds.kdl"), "niri"
+        return "", "niri"
     if wm == "sway":
         for p in (
             os.path.join(home, ".config/sway/configDir/keybinds"),
@@ -309,7 +407,7 @@ def _find_wm_keybinds_file(wm):
         ):
             if os.path.exists(p):
                 return p, "sway"
-        return os.path.join(home, ".config/sway/configDir/keybinds"), "sway"
+        return "", "sway"
     if wm == "umbriel":
         for p in (
             os.path.join(home, ".config/umbriel/config/keybinds.toml"),
@@ -317,7 +415,7 @@ def _find_wm_keybinds_file(wm):
         ):
             if os.path.exists(p):
                 return p, "umbriel"
-        return os.path.join(home, ".config/umbriel/config/keybinds.toml"), "umbriel"
+        return "", "umbriel"
     return "", "unknown"
 
 
@@ -355,7 +453,7 @@ def cmd_info():
         "wm": wm,
         "format": fmt,
         "configPath": cfg_path,
-        "supported": wm != "unknown",
+        "supported": wm != "unknown" and bool(cfg_path),
         "exampleCommand": f"serpantinum ipc call plugins call {PLUGIN_ID} saveClip 30",
     })
     return 0
@@ -367,9 +465,13 @@ def cmd_sync(binds_json):
     if wm == "unknown" or not cfg_path:
         out_json({
             "ok": False,
-            "code": "unsupported_wm",
+            "code": "unsupported_wm" if wm == "unknown" else "config_not_found",
             "wm": wm,
-            "error": "Unsupported Wayland compositor. Bind the IPC command manually in your WM config.",
+            "error": (
+                "Unsupported Wayland compositor. Bind the IPC command manually in your WM config."
+                if wm == "unknown"
+                else f"No active {wm} keybinds config file found. Bind the IPC command manually."
+            ),
         })
         return 1
 
@@ -387,7 +489,15 @@ def cmd_sync(binds_json):
     for item in raw_binds:
         if not isinstance(item, dict):
             continue
-        mods, key = _parse_hotkey(item.get("combo", ""))
+        mods, key, err = _parse_hotkey(item.get("combo", ""))
+        if err == "needs_modifier":
+            out_json({
+                "ok": False,
+                "code": "needs_modifier",
+                "wm": wm,
+                "error": "Add a modifier (Alt, Ctrl, Super, Shift) or use F1–F12.",
+            })
+            return 1
         if not key:
             continue
         canonical = "+".join(mods + [key])
@@ -398,14 +508,12 @@ def cmd_sync(binds_json):
         dur = _clamp_duration(item.get("duration", 30))
         normalized.append({"combo": canonical, "mods": mods, "key": key, "duration": dur})
 
-    existing_text = ""
-    if os.path.exists(cfg_path):
-        try:
-            with open(cfg_path, "r", encoding="utf-8", errors="replace") as f:
-                existing_text = f.read()
-        except OSError as e:
-            out_json({"ok": False, "code": "read_failed", "wm": wm, "error": str(e)})
-            return 1
+    try:
+        with open(cfg_path, "r", encoding="utf-8", errors="replace") as f:
+            existing_text = f.read()
+    except OSError as e:
+        out_json({"ok": False, "code": "read_failed", "wm": wm, "error": str(e)})
+        return 1
 
     cleaned = _strip_managed_block(existing_text.splitlines())
 
@@ -414,6 +522,15 @@ def cmd_sync(binds_json):
             mod_map = {"Super": "SUPER", "Ctrl": "CTRL", "Alt": "ALT", "Shift": "SHIFT"}
             block = [f"# {BLOCK_START}"]
             for b in normalized:
+                if _mango_has_duplicate_key(cleaned, b["mods"], b["key"]):
+                    out_json({
+                        "ok": False,
+                        "code": "duplicate_key",
+                        "wm": wm,
+                        "combo": b["combo"],
+                        "error": f"Shortcut {b['combo']} is already bound in MangoWM config.",
+                    })
+                    return 1
                 mod_str = "+".join(mod_map[m] for m in b["mods"]) if b["mods"] else "NONE"
                 _, cmd_str = _cmd_for_duration(b["duration"])
                 block.append(f"bind={mod_str},{_mango_key(b['key'])},spawn,{cmd_str}")
@@ -425,6 +542,15 @@ def cmd_sync(binds_json):
             mod_map = {"Super": "SUPER", "Ctrl": "CTRL", "Alt": "ALT", "Shift": "SHIFT"}
             block = [f"-- {BLOCK_START}"]
             for b in normalized:
+                if _hypr_lua_has_duplicate_key(cleaned, b["mods"], b["key"]):
+                    out_json({
+                        "ok": False,
+                        "code": "duplicate_key",
+                        "wm": wm,
+                        "combo": b["combo"],
+                        "error": f"Shortcut {b['combo']} is already bound in Hyprland config.",
+                    })
+                    return 1
                 parts = [mod_map[m] for m in b["mods"]] + [_mango_key(b["key"])]
                 combo_lua = " + ".join(parts)
                 _, cmd_str = _cmd_for_duration(b["duration"])
@@ -437,6 +563,15 @@ def cmd_sync(binds_json):
             mod_map = {"Super": "SUPER", "Ctrl": "CTRL", "Alt": "ALT", "Shift": "SHIFT"}
             block = [f"# {BLOCK_START}"]
             for b in normalized:
+                if _hypr_conf_has_duplicate_key(cleaned, b["mods"], b["key"]):
+                    out_json({
+                        "ok": False,
+                        "code": "duplicate_key",
+                        "wm": wm,
+                        "combo": b["combo"],
+                        "error": f"Shortcut {b['combo']} is already bound in Hyprland config.",
+                    })
+                    return 1
                 mod_str = " ".join(mod_map[m] for m in b["mods"])
                 _, cmd_str = _cmd_for_duration(b["duration"])
                 block.append(f"bind = {mod_str}, {_mango_key(b['key'])}, exec, {cmd_str}")
@@ -448,6 +583,15 @@ def cmd_sync(binds_json):
             mod_map = {"Super": "Mod4", "Ctrl": "Control", "Alt": "Mod1", "Shift": "Shift"}
             block = [f"# {BLOCK_START}"]
             for b in normalized:
+                if _sway_has_duplicate_key(cleaned, b["mods"], b["key"]):
+                    out_json({
+                        "ok": False,
+                        "code": "duplicate_key",
+                        "wm": wm,
+                        "combo": b["combo"],
+                        "error": f"Shortcut {b['combo']} is already bound in Sway config.",
+                    })
+                    return 1
                 parts = [mod_map[m] for m in b["mods"]] + [_sway_key(b["key"])]
                 _, cmd_str = _cmd_for_duration(b["duration"])
                 block.append(f"bindsym {'+'.join(parts)} exec {cmd_str}")

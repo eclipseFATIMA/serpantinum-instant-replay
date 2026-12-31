@@ -1,7 +1,6 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import qs
 import qs.sdk
 import "ReplayHelpers.js" as RH
 
@@ -25,6 +24,7 @@ PluginMain {
         var q = plugin ? String(plugin.setting("quality", "very_high") || "very_high") : "very_high";
         return ["medium", "high", "very_high", "ultra"].indexOf(q) >= 0 ? q : "very_high";
     }
+    readonly property string monitorPref: plugin ? String(plugin.setting("monitor", "auto") || "auto").trim() : "auto"
     readonly property string saveDirRaw: plugin ? String(plugin.setting("saveDir", "~/Videos/Replays") || "~/Videos/Replays").trim() : "~/Videos/Replays"
     readonly property bool recordDesktopAudio: plugin ? (plugin.setting("recordDesktopAudio", true) !== false) : true
     readonly property bool recordMic: plugin ? (plugin.setting("recordMic", false) === true) : false
@@ -33,8 +33,47 @@ PluginMain {
     readonly property string clipBindsRaw: plugin ? String(plugin.setting("clipBindsJson", "[]") || "[]") : "[]"
     readonly property var clipBinds: RH.parseBindsJson(clipBindsRaw)
 
+    // Connected screens list for Settings dropdown
+    readonly property var availableMonitors: {
+        var out = [];
+        var list = Quickshell.screens || [];
+        for (var i = 0; i < list.length; i++) {
+            if (list[i] && list[i].name) out.push(String(list[i].name));
+        }
+        return out;
+    }
+
     // Buffer must be at least as long as the longest custom clip bind
     readonly property int effectiveBufferSec: Math.max(durationSec, RH.maxBindDuration(clipBinds))
+
+    // Reactive signature of all recorder settings so any live change restarts the buffer cleanly
+    readonly property string _liveConfigSig: [
+        effectiveBufferSec, storageMode, fpsPref, qualityPref, monitorPref,
+        saveDirRaw, recordDesktopAudio ? "1" : "0", recordMic ? "1" : "0"
+    ].join("|")
+    property string _runningConfigSig: ""
+
+    on_LiveConfigSigChanged: {
+        if ((isRunning || isStarting) && !_gone && _runningConfigSig !== "" && _liveConfigSig !== _runningConfigSig) {
+            configRestartTimer.restart();
+        }
+    }
+
+    // Immediately terminate recorder if exec permission is revoked while running
+    onCanExecChanged: {
+        if (!canExec) {
+            _restartAfterStop = false;
+            _intentionalStop = true;
+            startConfirmTimer.stop();
+            configRestartTimer.stop();
+            restartDelayTimer.stop();
+            saveResetTimer.stop();
+            gsrProc.running = false;
+            isRunning = false;
+            isStarting = false;
+            isSaving = false;
+        }
+    }
 
     // Live replay state
     property bool isRunning: false
@@ -61,9 +100,11 @@ PluginMain {
 
     property bool _gone: false
     property bool _restartAfterStop: false
+    property bool _intentionalStop: false
     property var _pendingOverrides: null
     property int _pendingSaveTargetSec: 0
     property var _pendingBindsToSave: null
+    property string _lastStderrLine: ""
 
     readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
     readonly property string pidFile: runtimeDir + "/serpantinum-instant-replay.pid"
@@ -71,6 +112,10 @@ PluginMain {
 
     function tr(key, fb) {
         return (plugin && plugin.t) ? plugin.t(key, fb) : fb;
+    }
+
+    function themeColor(name, fb) {
+        return (plugin && plugin.theme && plugin.theme[name] !== undefined) ? plugin.theme[name] : fb;
     }
 
     function shortDurationLabel(sec) {
@@ -99,12 +144,18 @@ PluginMain {
         }
 
         lastError = "";
+        _lastStderrLine = "";
+        _intentionalStop = false;
         isStarting = true;
+        configRestartTimer.stop();
 
         var ov = overrides || ({});
-        var mon = (ov.monitor && String(ov.monitor).trim() !== "")
+        var fallbackMon = (Quickshell.screens && Quickshell.screens.length > 0 && Quickshell.screens[0].name)
+            ? String(Quickshell.screens[0].name)
+            : "screen";
+        var monArg = (ov.monitor && String(ov.monitor).trim() !== "")
             ? String(ov.monitor).trim()
-            : ((Quickshell.screens && Quickshell.screens.length > 0 && Quickshell.screens[0].name) ? Quickshell.screens[0].name : "screen");
+            : (monitorPref !== "" ? monitorPref : "auto");
 
         var fps = (ov.fps && Number(ov.fps) > 0) ? Math.round(Number(ov.fps)) : fpsPref;
         var qual = (ov.quality && String(ov.quality) !== "") ? String(ov.quality) : qualityPref;
@@ -114,15 +165,34 @@ PluginMain {
         var stor = storageMode;
         var outDir = saveDirRaw !== "" ? saveDirRaw : "~/Videos/Replays";
 
-        activeMonitor = mon;
+        activeMonitor = monArg === "auto" ? fallbackMon : monArg;
         activeFps = fps;
         activeQuality = qual;
         activeDuration = dur;
         activeStorage = stor;
+        _runningConfigSig = _liveConfigSig;
 
         var script = [
             'set -e',
-            'OUT_DIR="$1"; PID_FILE="$2"; MON="$3"; FPS="$4"; QUAL="$5"; DUR="$6"; STOR="$7"; DESK="$8"; MIC="$9"',
+            'OUT_DIR="$1"; PID_FILE="$2"; MON="$3"; FALLBACK_MON="$4"; FPS="$5"; QUAL="$6"; DUR="$7"; STOR="$8"; DESK="$9"; MIC="${10}"',
+            'if ! command -v gpu-screen-recorder >/dev/null 2>&1; then',
+            '  echo "gpu-screen-recorder is not installed" >&2',
+            '  exit 127',
+            'fi',
+            'if [ "$MON" = "auto" ] || [ -z "$MON" ]; then',
+            '  FOCUSED=""',
+            '  if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then',
+            '    FOCUSED=$(hyprctl monitors -j 2>/dev/null | python3 -c "import json,sys; ms=json.load(sys.stdin); print(next((m.get(\x27name\x27,\x27\x27) for m in ms if m.get(\x27focused\x27)), \x27\x27))" 2>/dev/null || true)',
+            '  elif [ -n "${NIRI_SOCKET:-}" ] && command -v niri >/dev/null 2>&1; then',
+            '    FOCUSED=$(niri msg -j focused-output 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin).get(\x27name\x27,\x27\x27))" 2>/dev/null || true)',
+            '  elif [ -n "${SWAYSOCK:-}" ] && command -v swaymsg >/dev/null 2>&1; then',
+            '    FOCUSED=$(swaymsg -t get_outputs 2>/dev/null | python3 -c "import json,sys; ms=json.load(sys.stdin); print(next((m.get(\x27name\x27,\x27\x27) for m in ms if m.get(\x27focused\x27)), \x27\x27))" 2>/dev/null || true)',
+            '  elif command -v mmsg >/dev/null 2>&1; then',
+            '    FOCUSED=$(mmsg -g -o 2>/dev/null | awk "/selmon 1/{print \\$1; exit}" || true)',
+            '  fi',
+            '  if [ -n "$FOCUSED" ]; then MON="$FOCUSED"; else MON="$FALLBACK_MON"; fi',
+            'fi',
+            'printf "ACTIVE_MON:%s\\n" "$MON"',
             'case "$OUT_DIR" in "~"|"~"/*) OUT_DIR="$HOME${OUT_DIR#\\~}" ;; esac',
             'mkdir -p "$OUT_DIR"',
             'if [ -f "$PID_FILE" ]; then OLD=$(cat "$PID_FILE" 2>/dev/null || true); if [ -n "$OLD" ] && kill -0 "$OLD" 2>/dev/null; then kill -INT "$OLD" 2>/dev/null || true; sleep 0.25; fi; fi',
@@ -146,7 +216,7 @@ PluginMain {
 
         gsrProc.command = [
             "sh", "-c", script, "_",
-            outDir, pidFile, mon, String(fps), qual, String(dur), stor,
+            outDir, pidFile, monArg, fallbackMon, String(fps), qual, String(dur), stor,
             deskOn ? "1" : "0", micOn ? "1" : "0"
         ];
         gsrProc.running = true;
@@ -156,7 +226,15 @@ PluginMain {
 
     function stop() {
         startConfirmTimer.stop();
-        if (!canExec) return "error: no exec";
+        configRestartTimer.stop();
+        _intentionalStop = true;
+        if (!canExec) {
+            gsrProc.running = false;
+            isRunning = false;
+            isStarting = false;
+            isSaving = false;
+            return "error: no exec";
+        }
         stopProc.command = [
             "sh", "-c",
             'PF="$1"; if [ -f "$PF" ]; then P=$(cat "$PF" 2>/dev/null || true); if [ -n "$P" ] && kill -0 "$P" 2>/dev/null; then kill -INT "$P" 2>/dev/null || true; fi; rm -f "$PF"; fi',
@@ -206,12 +284,6 @@ PluginMain {
     function setDuration(sec) {
         var clamped = RH.clampDuration(sec);
         if (plugin) plugin.setSetting("duration", String(clamped));
-        var needed = Math.max(clamped, RH.maxBindDuration(clipBinds));
-        if (isRunning && needed !== activeDuration) {
-            _pendingOverrides = { duration: needed };
-            _restartAfterStop = true;
-            stop();
-        }
         return clamped;
     }
 
@@ -271,6 +343,11 @@ PluginMain {
         return _syncBinds(list);
     }
 
+    function setHotkeyValidationError(msg) {
+        hotkeyError = true;
+        hotkeyStatus = String(msg || "");
+    }
+
     function openClip(path) {
         if (!canExec || !path) return;
         Quickshell.execDetached(["xdg-open", String(path)]);
@@ -288,7 +365,11 @@ PluginMain {
 
     function deleteClip(path) {
         if (!canExec || !path) return;
-        deleteProc.command = ["rm", "-f", String(path)];
+        deleteProc.command = [
+            "sh", "-c",
+            'F="$1"; if command -v gio >/dev/null 2>&1; then gio trash "$F" 2>/dev/null || rm -f "$F"; else rm -f "$F"; fi',
+            "_", String(path)
+        ];
         deleteProc.running = true;
     }
 
@@ -312,6 +393,7 @@ PluginMain {
             durationSec: durationSec,
             effectiveBufferSec: effectiveBufferSec,
             activeDuration: activeDuration,
+            monitorPref: monitorPref,
             activeMonitor: activeMonitor,
             activeFps: activeFps,
             activeQuality: activeQuality,
@@ -332,6 +414,11 @@ PluginMain {
         stdout: SplitParser {
             onRead: function(line) {
                 var txt = String(line || "").trim();
+                if (txt.indexOf("ACTIVE_MON:") === 0) {
+                    var mon = txt.slice(11).trim();
+                    if (mon !== "") root.activeMonitor = mon;
+                    return;
+                }
                 if (txt.endsWith(".mp4") || txt.endsWith(".mkv")) {
                     root._onRawClipWritten(txt);
                 }
@@ -340,28 +427,61 @@ PluginMain {
         stderr: SplitParser {
             onRead: function(line) {
                 var txt = String(line || "").trim();
-                if (txt.indexOf("error") >= 0 || txt.indexOf("Error") >= 0 || txt.indexOf("failed") >= 0) {
+                if (!txt) return;
+                root._lastStderrLine = txt;
+                var low = txt.toLowerCase();
+                if (low.indexOf("error") >= 0 || low.indexOf("failed") >= 0 || low.indexOf("not found") >= 0 || low.indexOf("not installed") >= 0) {
                     root.lastError = txt;
                 }
             }
         }
         onExited: function(code) {
             startConfirmTimer.stop();
+            var wasIntentional = root._intentionalStop;
+            root._intentionalStop = false;
             root.isRunning = false;
             root.isStarting = false;
             root.isSaving = false;
+
             if (root._restartAfterStop && !root._gone) {
                 root._restartAfterStop = false;
                 var ov = root._pendingOverrides;
                 root._pendingOverrides = null;
                 restartDelayTimer.pendingOverrides = ov;
                 restartDelayTimer.restart();
-            } else if (code !== 0 && !root._gone && root.lastError !== "" && root.plugin) {
-                root.plugin.notify(
-                    root.tr("name", "Instant replay"),
-                    root.lastError,
-                    { icon: "dialog-warning" }
-                );
+            } else if (code !== 0 && !wasIntentional && !root._gone) {
+                var msg = root.lastError || root._lastStderrLine;
+                if (code === 127 || (msg && msg.toLowerCase().indexOf("not found") >= 0)) {
+                    msg = root.tr("err_gsr_missing", "gpu-screen-recorder is not installed");
+                } else if (!msg) {
+                    msg = root.tr("err_gsr_exit", "Recorder stopped with error code") + " " + code;
+                }
+                root.lastError = msg;
+                if (root.plugin) {
+                    root.plugin.osd.show({
+                        icon: "󰀦",
+                        label: msg,
+                        color: root.themeColor("red", "#f38ba8")
+                    });
+                    root.plugin.notify(
+                        root.tr("name", "Instant replay"),
+                        msg,
+                        { icon: "dialog-warning" }
+                    );
+                }
+            }
+        }
+    }
+
+    Timer {
+        id: configRestartTimer
+        interval: 350
+        repeat: false
+        onTriggered: {
+            if ((root.isRunning || root.isStarting) && !root._gone && root._liveConfigSig !== root._runningConfigSig) {
+                root._pendingOverrides = null;
+                root._restartAfterStop = true;
+                root.stop();
             }
         }
     }
@@ -379,7 +499,7 @@ PluginMain {
                     root.plugin.osd.show({
                         icon: "󰑙",
                         label: msg,
-                        color: ThemeBackend.blue
+                        color: root.themeColor("blue", "#89b4fa")
                     });
                 }
             }
@@ -415,8 +535,6 @@ PluginMain {
         var target = _pendingSaveTargetSec > 0 ? _pendingSaveTargetSec : activeDuration;
         _pendingSaveTargetSec = 0;
 
-        // If the requested bind duration is shorter than the active rolling buffer,
-        // losslessly stream-copy only the last `target` seconds via ffmpeg (~0.1s).
         if (target > 0 && target < activeDuration) {
             trimProc.targetPath = path;
             trimProc.targetDuration = target;
@@ -446,7 +564,7 @@ PluginMain {
             plugin.osd.show({
                 icon: "󰄬",
                 label: tr("osd_saved", "Replay saved") + " (" + durLbl + ")",
-                color: ThemeBackend.green
+                color: themeColor("green", "#a6e3a1")
             });
             if (notifyOnSave) {
                 plugin.notify(
@@ -539,12 +657,6 @@ PluginMain {
                         root.hotkeyStatus = res.reloaded
                             ? root.tr("bind_saved_reloaded", "Saved & reloaded")
                             : root.tr("bind_saved", "Saved to WM config");
-                        var needed = Math.max(root.durationSec, RH.maxBindDuration(saved));
-                        if (root.isRunning && needed > root.activeDuration) {
-                            root._pendingOverrides = { duration: needed };
-                            root._restartAfterStop = true;
-                            root.stop();
-                        }
                     } else {
                         root.hotkeyError = true;
                         root.hotkeyStatus = String(res.error || root.tr("bind_failed", "Failed to save bind"));
@@ -615,6 +727,7 @@ PluginMain {
         if (_gone) return;
         _gone = true;
         _restartAfterStop = false;
+        configRestartTimer.stop();
         if (isRunning || isStarting || gsrProc.running) {
             stop();
         }

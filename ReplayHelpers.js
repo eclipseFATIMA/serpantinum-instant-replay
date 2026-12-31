@@ -3,6 +3,18 @@
 var DURATION_PRESETS = [15, 30, 45, 60, 90, 120, 180, 300];
 var QUICK_DURATIONS = [15, 30, 60, 120, 300];
 
+var SAFE_BARE_KEYS = {
+    "F1": true, "F2": true, "F3": true, "F4": true,
+    "F5": true, "F6": true, "F7": true, "F8": true,
+    "F9": true, "F10": true, "F11": true, "F12": true,
+    "Print": true, "Pause": true, "Insert": true, "Delete": true,
+    "Home": true, "End": true, "Page_Up": true, "Page_Down": true, "Menu": true
+};
+
+function isSafeBareKey(keyName) {
+    return !!SAFE_BARE_KEYS[String(keyName || "")];
+}
+
 function clampDuration(val) {
     var n = parseInt(val, 10);
     if (isNaN(n) || n < 5) return 30;

@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import qs
 import qs.sdk
 import "ReplayHelpers.js" as RH
 
@@ -8,6 +7,7 @@ SettingsCard {
     id: card
 
     readonly property var main: plugin ? plugin.main : null
+    readonly property var th: plugin ? plugin.theme : null
     readonly property bool armed: !!(main && (main.isRunning || main.isStarting))
     readonly property bool savedFlash: !!(main && main.justSaved)
 
@@ -15,30 +15,30 @@ SettingsCard {
         return (plugin && plugin.t) ? plugin.t(key, fb) : fb;
     }
 
-    function s(v) {
-        return Scaler.s(v);
+    function ps(v) {
+        return plugin ? Math.round(plugin.s(v)) : Math.round(v);
     }
 
     Item {
         Layout.fillWidth: true
-        implicitHeight: bodyCol.implicitHeight + Math.round(card.s(24))
+        implicitHeight: bodyCol.implicitHeight + card.ps(24)
 
         ColumnLayout {
             id: bodyCol
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.margins: Math.round(card.s(14))
-            spacing: Math.round(card.s(10))
+            anchors.margins: card.ps(14)
+            spacing: card.ps(10)
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Math.round(card.s(10))
+                spacing: card.ps(10)
 
                 PluginIcon {
                     text: "󰑙"
-                    font.pixelSize: Math.round(card.s(20))
-                    color: card.armed ? ThemeBackend.blue : ThemeBackend.subtext0
+                    font.pixelSize: card.ps(20)
+                    color: card.armed ? (card.th ? card.th.blue : "#89b4fa") : (card.th ? card.th.subtext0 : "#a6adc8")
                 }
 
                 ColumnLayout {
@@ -46,9 +46,10 @@ SettingsCard {
                     spacing: 2
 
                     PluginText {
+                        Layout.fillWidth: true
                         text: card.tr("name", "Instant replay")
                         textFormat: Text.PlainText
-                        font.pixelSize: Math.round(card.s(14))
+                        font.pixelSize: card.ps(14)
                         font.bold: true
                     }
 
@@ -58,15 +59,16 @@ SettingsCard {
                             ? (card.tr("status_armed", "Buffering") + " • " + (card.main ? card.main.shortDurationLabel(card.main.activeDuration) : "30s") + " • " + (card.main && card.main.activeStorage === "ram" ? "RAM" : "Disk"))
                             : card.tr("card_desc", "Rolling replay buffer (ShadowPlay / Medal style) using gpu-screen-recorder")
                         textFormat: Text.PlainText
-                        font.pixelSize: Math.round(card.s(11))
-                        color: card.armed ? ThemeBackend.green : ThemeBackend.subtext0
+                        font.pixelSize: card.ps(11)
+                        color: card.armed ? (card.th ? card.th.green : "#a6e3a1") : (card.th ? card.th.subtext0 : "#a6adc8")
                         wrapMode: Text.WordWrap
                     }
                 }
 
                 PluginSwitch {
+                    Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                     checked: card.armed
-                    accentColor: ThemeBackend.blue
+                    accentColor: card.th ? card.th.blue : "#89b4fa"
                     onToggled: function(val) {
                         if (!card.main) return;
                         if (val) card.main.start();
@@ -77,34 +79,34 @@ SettingsCard {
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Math.round(card.s(8))
+                spacing: card.ps(8)
 
                 PluginButton {
                     Layout.fillWidth: true
-                    implicitHeight: Math.round(card.s(34))
+                    implicitHeight: card.ps(34)
                     enabled: card.armed && !(card.main && card.main.isSaving)
                     icon: card.savedFlash ? "󰄬" : "󰆓"
                     text: card.savedFlash
                         ? card.tr("btn_saved", "Replay saved!")
-                        : (card.tr("btn_save_last", "Save last") + " " + (card.main ? card.main.shortDurationLabel(card.armed ? card.main.activeDuration : card.main.durationSec) : "30s"))
-                    accentColor: card.savedFlash ? ThemeBackend.green : ThemeBackend.blue
-                    textColor: ThemeBackend.crust
+                        : (card.tr("btn_save_last", "Save last") + " " + (card.main ? card.main.shortDurationLabel(card.main.durationSec) : "30s"))
+                    accentColor: card.savedFlash ? (card.th ? card.th.green : "#a6e3a1") : (card.th ? card.th.blue : "#89b4fa")
+                    textColor: card.th ? card.th.crust : "#11111b"
                     onClicked: if (card.main) card.main.save()
                 }
 
                 PluginButton {
-                    implicitHeight: Math.round(card.s(34))
+                    implicitHeight: card.ps(34)
                     icon: "󰝰"
                     text: card.tr("btn_folder", "Replays")
-                    accentColor: ThemeBackend.surface1
-                    textColor: ThemeBackend.text
+                    accentColor: card.th ? card.th.surface1 : "#45475a"
+                    textColor: card.th ? card.th.text : "#cdd6f4"
                     onClicked: if (card.main) card.main.openFolder()
                 }
             }
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Math.round(card.s(6))
+                spacing: card.ps(6)
 
                 Repeater {
                     model: RH.QUICK_DURATIONS
@@ -113,12 +115,13 @@ SettingsCard {
                         required property int modelData
                         readonly property bool chosen: card.main && card.main.durationSec === modelData
                         Layout.fillWidth: true
-                        implicitHeight: Math.round(card.s(28))
-                        horizontalPadding: Math.round(card.s(6))
-                        textFontSize: Math.round(card.s(11))
+                        Layout.preferredWidth: 1
+                        implicitHeight: card.ps(28)
+                        horizontalPadding: card.ps(6)
+                        textFontSize: card.ps(11)
                         text: card.main ? card.main.shortDurationLabel(modelData) : (modelData + "s")
-                        accentColor: chosen ? ThemeBackend.blue : ThemeBackend.surface1
-                        textColor: chosen ? ThemeBackend.crust : ThemeBackend.text
+                        accentColor: chosen ? (card.th ? card.th.blue : "#89b4fa") : (card.th ? card.th.surface1 : "#45475a")
+                        textColor: chosen ? (card.th ? card.th.crust : "#11111b") : (card.th ? card.th.text : "#cdd6f4")
                         onClicked: if (card.main) card.main.setDuration(modelData)
                     }
                 }
@@ -128,8 +131,8 @@ SettingsCard {
                 Layout.fillWidth: true
                 text: card.tr("card_hotkey_hint", "Hotkey IPC:") + " " + (card.main ? card.main.ipcSaveCommand : "")
                 textFormat: Text.PlainText
-                font.pixelSize: Math.round(card.s(10))
-                color: ThemeBackend.subtext0
+                font.pixelSize: card.ps(10)
+                color: card.th ? card.th.subtext0 : "#a6adc8"
                 elide: Text.ElideMiddle
             }
         }

@@ -1,11 +1,11 @@
 import QtQuick
-import qs
 import qs.sdk
 
 QuickToggle {
     id: root
 
     readonly property var main: plugin ? plugin.main : null
+    readonly property var th: plugin ? plugin.theme : null
     readonly property bool armed: !!(main && (main.isRunning || main.isStarting))
     readonly property bool savedFlash: !!(main && main.justSaved)
 
@@ -16,7 +16,7 @@ QuickToggle {
         if (savedFlash) return main.tr("bar_saved", "Saved");
         return main.shortDurationLabel(armed ? main.activeDuration : main.durationSec);
     }
-    color: savedFlash ? ThemeBackend.green : ThemeBackend.blue
+    color: savedFlash ? (th ? th.green : "#a6e3a1") : (th ? th.blue : "#89b4fa")
 
     onClicked: {
         if (!main) return;

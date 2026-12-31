@@ -1,12 +1,12 @@
 import QtQuick
 import QtQuick.Layouts
-import qs
 import qs.sdk
 
 BarFace {
     id: root
 
     readonly property var main: plugin ? plugin.main : null
+    readonly property var th: plugin ? plugin.theme : null
     readonly property bool armed: !!(main && (main.isRunning || main.isStarting))
     readonly property bool savedFlash: !!(main && main.justSaved)
     readonly property string durText: main ? main.shortDurationLabel(armed ? main.activeDuration : main.durationSec) : "30s"
@@ -19,10 +19,7 @@ BarFace {
         return main.tr("name", "Instant replay") + " — " + main.tr("status_off", "Standby");
     }
 
-    // Left click opens the Replay menu popup; Right click saves clip instantly when armed; Middle click toggles buffer
-    onClicked: {
-        togglePopup("replay");
-    }
+    onClicked: togglePopup("replay")
 
     onRightClicked: {
         if (armed && main) main.save();
@@ -38,26 +35,19 @@ BarFace {
         spacing: Math.round(root.s(7))
 
         Rectangle {
-            id: recDot
             visible: root.armed && !root.savedFlash
             width: Math.round(root.s(8))
             height: Math.round(root.s(8))
             radius: width / 2
-            color: ThemeBackend.red
-
-            SequentialAnimation on opacity {
-                running: root.armed && !root.savedFlash && root.visible && !root.isPreview
-                loops: Animation.Infinite
-                onRunningChanged: if (!running) recDot.opacity = 1.0
-                NumberAnimation { to: 0.3; duration: 750; easing.type: Easing.InOutSine }
-                NumberAnimation { to: 1.0; duration: 750; easing.type: Easing.InOutSine }
-            }
+            color: root.th ? root.th.red : "#f38ba8"
         }
 
         PluginIcon {
             text: root.savedFlash ? "󰄬" : "󰑙"
             font.pixelSize: Math.round(root.s(19))
-            color: root.savedFlash ? ThemeBackend.green : (root.armed ? ThemeBackend.blue : ThemeBackend.text)
+            color: root.savedFlash
+                ? (root.th ? root.th.green : "#a6e3a1")
+                : (root.armed ? (root.th ? root.th.blue : "#89b4fa") : (root.th ? root.th.text : "#cdd6f4"))
         }
 
         PluginText {
@@ -66,7 +56,7 @@ BarFace {
             textFormat: Text.PlainText
             font.pixelSize: Math.round(root.s(13))
             font.bold: true
-            color: root.savedFlash ? ThemeBackend.green : ThemeBackend.text
+            color: root.savedFlash ? (root.th ? root.th.green : "#a6e3a1") : (root.th ? root.th.text : "#cdd6f4")
         }
     }
 
@@ -80,14 +70,16 @@ BarFace {
             width: Math.round(root.s(7))
             height: Math.round(root.s(7))
             radius: width / 2
-            color: ThemeBackend.red
+            color: root.th ? root.th.red : "#f38ba8"
         }
 
         PluginIcon {
             Layout.alignment: Qt.AlignHCenter
             text: root.savedFlash ? "󰄬" : "󰑙"
             font.pixelSize: Math.round(root.s(19))
-            color: root.savedFlash ? ThemeBackend.green : (root.armed ? ThemeBackend.blue : ThemeBackend.text)
+            color: root.savedFlash
+                ? (root.th ? root.th.green : "#a6e3a1")
+                : (root.armed ? (root.th ? root.th.blue : "#89b4fa") : (root.th ? root.th.text : "#cdd6f4"))
         }
     }
 }

@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import qs
 import qs.sdk
 import "ReplayHelpers.js" as RH
 
@@ -8,14 +7,28 @@ Popup {
     id: popup
 
     readonly property var main: plugin ? plugin.main : null
+    readonly property var th: plugin ? plugin.theme : null
+    readonly property real radiusVal: th ? th.borderRadius : 12
     readonly property bool armed: !!(main && (main.isRunning || main.isStarting))
     readonly property bool savedFlash: !!(main && main.justSaved)
 
     property bool recordingBind: false
     property int draftDuration: 30
+    property string pendingDeletePath: ""
+
+    function ps(v) {
+        return plugin ? Math.round(plugin.s(v)) : Math.round(v);
+    }
 
     function tr(key, fb) {
         return (plugin && plugin.t) ? plugin.t(key, fb) : fb;
+    }
+
+    Timer {
+        id: deleteConfirmTimer
+        interval: 3000
+        repeat: false
+        onTriggered: popup.pendingDeletePath = ""
     }
 
     onShownChanged: {
@@ -23,9 +36,11 @@ Popup {
             main.refreshClips();
             main.refreshHotkeyInfo();
             draftDuration = main.durationSec;
-            secInput.text = String(draftDuration);
+            durPicker.value = draftDuration;
         } else {
             recordingBind = false;
+            pendingDeletePath = "";
+            deleteConfirmTimer.stop();
         }
     }
 
@@ -34,6 +49,7 @@ Popup {
             main.refreshClips();
             main.refreshHotkeyInfo();
             draftDuration = main.durationSec;
+            durPicker.value = draftDuration;
         }
     }
 
@@ -53,12 +69,21 @@ Popup {
         if (ev.modifiers & Qt.AltModifier) mods.push("Alt");
         if (ev.modifiers & Qt.ShiftModifier) mods.push("Shift");
 
+        if (mods.length === 0 && !RH.isSafeBareKey(keyName)) {
+            if (popup.main) {
+                popup.main.setHotkeyValidationError(
+                    popup.tr("bind_needs_modifier", "Add a modifier (Alt, Ctrl, Super, Shift) or use F1–F12.")
+                );
+            }
+            popup.recordingBind = false;
+            return;
+        }
+
         var combo = mods.length > 0 ? (mods.join("+") + "+" + keyName) : keyName;
         popup.recordingBind = false;
         if (popup.main) {
-            var sec = RH.clampDuration(secInput.text);
+            var sec = RH.clampDuration(Math.round(durPicker.value));
             popup.draftDuration = sec;
-            secInput.text = String(sec);
             popup.main.addBind(combo, sec);
         }
     }
@@ -76,22 +101,22 @@ Popup {
 
     PluginCard {
         anchors.fill: parent
-        baseColor: ThemeBackend.base
+        baseColor: popup.th ? popup.th.base : "#1e1e2e"
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: Math.round(Scaler.s(14))
-            spacing: Math.round(Scaler.s(10))
+            anchors.margins: popup.ps(14)
+            spacing: popup.ps(10)
 
-            // Header + Armed switch
+            // Header + Armed switch pinned to right edge
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Math.round(Scaler.s(8))
+                spacing: popup.ps(8)
 
                 PluginIcon {
                     text: "󰑙"
-                    font.pixelSize: Math.round(Scaler.s(18))
-                    color: popup.armed ? ThemeBackend.blue : ThemeBackend.subtext0
+                    font.pixelSize: popup.ps(18)
+                    color: popup.armed ? (popup.th ? popup.th.blue : "#89b4fa") : (popup.th ? popup.th.subtext0 : "#a6adc8")
                 }
 
                 ColumnLayout {
@@ -99,25 +124,30 @@ Popup {
                     spacing: 1
 
                     PluginText {
+                        Layout.fillWidth: true
                         text: popup.tr("name", "Instant replay")
                         textFormat: Text.PlainText
-                        font.pixelSize: Math.round(Scaler.s(14))
+                        font.pixelSize: popup.ps(14)
                         font.bold: true
+                        elide: Text.ElideRight
                     }
 
                     PluginText {
+                        Layout.fillWidth: true
                         text: popup.armed
                             ? (popup.tr("status_armed", "Buffering") + " • " + (popup.main ? popup.main.shortDurationLabel(popup.main.activeDuration) : "30s") + " • " + (popup.main && popup.main.activeStorage === "ram" ? "RAM" : "Disk"))
                             : popup.tr("status_off", "Standby")
                         textFormat: Text.PlainText
-                        font.pixelSize: Math.round(Scaler.s(11))
-                        color: popup.armed ? ThemeBackend.green : ThemeBackend.subtext0
+                        font.pixelSize: popup.ps(11)
+                        color: popup.armed ? (popup.th ? popup.th.green : "#a6e3a1") : (popup.th ? popup.th.subtext0 : "#a6adc8")
+                        elide: Text.ElideRight
                     }
                 }
 
                 PluginSwitch {
+                    Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                     checked: popup.armed
-                    accentColor: ThemeBackend.blue
+                    accentColor: popup.th ? popup.th.blue : "#89b4fa"
                     onToggled: function(val) {
                         if (!popup.main) return;
                         if (val) popup.main.start();
@@ -129,41 +159,42 @@ Popup {
             // Primary Save Replay button
             PluginButton {
                 Layout.fillWidth: true
-                implicitHeight: Math.round(Scaler.s(36))
+                implicitHeight: popup.ps(36)
                 enabled: popup.armed && !(popup.main && popup.main.isSaving)
                 icon: popup.savedFlash ? "󰄬" : "󰆓"
                 text: popup.savedFlash
                     ? popup.tr("btn_saved", "Replay saved!")
                     : (popup.tr("btn_save_last", "Save last") + " " + (popup.main ? popup.main.shortDurationLabel(popup.main.durationSec) : "30s"))
-                accentColor: popup.savedFlash ? ThemeBackend.green : ThemeBackend.blue
-                textColor: ThemeBackend.crust
+                accentColor: popup.savedFlash ? (popup.th ? popup.th.green : "#a6e3a1") : (popup.th ? popup.th.blue : "#89b4fa")
+                textColor: popup.th ? popup.th.crust : "#11111b"
                 onClicked: if (popup.main) popup.main.save()
             }
 
-            // Default buffer length chips
+            // Equal-width default buffer length chips
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: durCol.implicitHeight + Math.round(Scaler.s(14))
-                radius: ThemeBackend.borderRadius
-                color: ThemeBackend.surface0
+                implicitHeight: durCol.implicitHeight + popup.ps(14)
+                radius: popup.radiusVal
+                color: popup.th ? popup.th.surface0 : "#313244"
 
                 ColumnLayout {
                     id: durCol
                     anchors.fill: parent
-                    anchors.margins: Math.round(Scaler.s(8))
-                    spacing: Math.round(Scaler.s(6))
+                    anchors.margins: popup.ps(8)
+                    spacing: popup.ps(6)
 
                     PluginText {
+                        Layout.fillWidth: true
                         text: popup.tr("popup_duration", "Default clip length")
                         textFormat: Text.PlainText
-                        font.pixelSize: Math.round(Scaler.s(11))
+                        font.pixelSize: popup.ps(11)
                         font.bold: true
-                        color: ThemeBackend.subtext0
+                        color: popup.th ? popup.th.subtext0 : "#a6adc8"
                     }
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: Math.round(Scaler.s(5))
+                        spacing: popup.ps(5)
 
                         Repeater {
                             model: RH.QUICK_DURATIONS
@@ -172,17 +203,18 @@ Popup {
                                 required property int modelData
                                 readonly property bool chosen: popup.main && popup.main.durationSec === modelData
                                 Layout.fillWidth: true
-                                implicitHeight: Math.round(Scaler.s(26))
-                                horizontalPadding: Math.round(Scaler.s(4))
-                                textFontSize: Math.round(Scaler.s(11))
+                                Layout.preferredWidth: 1
+                                implicitHeight: popup.ps(26)
+                                horizontalPadding: popup.ps(4)
+                                textFontSize: popup.ps(11)
                                 text: popup.main ? popup.main.shortDurationLabel(modelData) : (modelData + "s")
-                                accentColor: chosen ? ThemeBackend.blue : ThemeBackend.surface1
-                                textColor: chosen ? ThemeBackend.crust : ThemeBackend.text
+                                accentColor: chosen ? (popup.th ? popup.th.blue : "#89b4fa") : (popup.th ? popup.th.surface1 : "#45475a")
+                                textColor: chosen ? (popup.th ? popup.th.crust : "#11111b") : (popup.th ? popup.th.text : "#cdd6f4")
                                 onClicked: {
                                     if (!popup.main) return;
                                     popup.main.setDuration(modelData);
                                     popup.draftDuration = modelData;
-                                    secInput.text = String(modelData);
+                                    durPicker.value = modelData;
                                 }
                             }
                         }
@@ -190,96 +222,102 @@ Popup {
                 }
             }
 
-            // Clip Hotkey Binds section (1-step: pick seconds -> press key combo -> immediately bound & active!)
+            // Clip Hotkey Binds section (bounded scrollable list so Recent Replays is never cut off)
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: bindsCol.implicitHeight + Math.round(Scaler.s(16))
-                radius: ThemeBackend.borderRadius
-                color: ThemeBackend.surface0
+                implicitHeight: bindsCol.implicitHeight + popup.ps(16)
+                radius: popup.radiusVal
+                color: popup.th ? popup.th.surface0 : "#313244"
 
                 ColumnLayout {
                     id: bindsCol
                     anchors.fill: parent
-                    anchors.margins: Math.round(Scaler.s(8))
-                    spacing: Math.round(Scaler.s(6))
+                    anchors.margins: popup.ps(8)
+                    spacing: popup.ps(6)
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: Math.round(Scaler.s(6))
+                        spacing: popup.ps(6)
 
                         PluginIcon {
                             text: "󰌌"
-                            font.pixelSize: Math.round(Scaler.s(13))
-                            color: ThemeBackend.blue
+                            font.pixelSize: popup.ps(13)
+                            color: popup.th ? popup.th.blue : "#89b4fa"
                         }
 
                         PluginText {
                             Layout.fillWidth: true
                             text: popup.tr("popup_binds", "Clip hotkeys")
                             textFormat: Text.PlainText
-                            font.pixelSize: Math.round(Scaler.s(11))
+                            font.pixelSize: popup.ps(11)
                             font.bold: true
-                            color: ThemeBackend.subtext0
+                            color: popup.th ? popup.th.subtext0 : "#a6adc8"
                         }
 
                         PluginText {
                             visible: !!(popup.main && RH.wmLabel(popup.main.hotkeyWm) !== "")
                             text: popup.main ? RH.wmLabel(popup.main.hotkeyWm) : ""
                             textFormat: Text.PlainText
-                            font.pixelSize: Math.round(Scaler.s(10))
-                            color: ThemeBackend.subtext0
+                            font.pixelSize: popup.ps(10)
+                            color: popup.th ? popup.th.subtext0 : "#a6adc8"
                         }
                     }
 
-                    // Active binds list
-                    Repeater {
+                    ListView {
+                        id: bindsList
+                        Layout.fillWidth: true
+                        visible: count > 0
+                        Layout.preferredHeight: Math.min(contentHeight, popup.ps(104))
+                        spacing: popup.ps(4)
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
                         model: popup.main ? popup.main.clipBinds : []
 
-                        Rectangle {
+                        delegate: Rectangle {
                             required property var modelData
-                            Layout.fillWidth: true
-                            implicitHeight: Math.round(Scaler.s(30))
-                            radius: Math.max(4, ThemeBackend.borderRadius - 2)
-                            color: ThemeBackend.surface1
+                            width: ListView.view.width
+                            height: popup.ps(30)
+                            radius: Math.max(4, popup.radiusVal - 2)
+                            color: popup.th ? popup.th.surface1 : "#45475a"
 
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: Math.round(Scaler.s(8))
-                                anchors.rightMargin: Math.round(Scaler.s(4))
-                                spacing: Math.round(Scaler.s(6))
+                                anchors.leftMargin: popup.ps(8)
+                                anchors.rightMargin: popup.ps(4)
+                                spacing: popup.ps(6)
 
                                 PluginText {
                                     Layout.fillWidth: true
                                     text: RH.formatCombo(modelData.combo)
                                     textFormat: Text.PlainText
-                                    font.pixelSize: Math.round(Scaler.s(11))
+                                    font.pixelSize: popup.ps(11)
                                     font.bold: true
                                     elide: Text.ElideRight
                                 }
 
                                 Rectangle {
-                                    implicitWidth: durBadge.implicitWidth + Math.round(Scaler.s(10))
-                                    implicitHeight: Math.round(Scaler.s(20))
-                                    radius: Math.max(4, ThemeBackend.borderRadius - 4)
-                                    color: Qt.alpha(ThemeBackend.blue, 0.22)
+                                    implicitWidth: durBadge.implicitWidth + popup.ps(10)
+                                    implicitHeight: popup.ps(20)
+                                    radius: Math.max(4, popup.radiusVal - 4)
+                                    color: Qt.alpha(popup.th ? popup.th.blue : "#89b4fa", 0.22)
 
                                     PluginText {
                                         id: durBadge
                                         anchors.centerIn: parent
                                         text: popup.main ? popup.main.shortDurationLabel(modelData.duration) : (modelData.duration + "s")
                                         textFormat: Text.PlainText
-                                        font.pixelSize: Math.round(Scaler.s(10))
+                                        font.pixelSize: popup.ps(10)
                                         font.bold: true
-                                        color: ThemeBackend.blue
+                                        color: popup.th ? popup.th.blue : "#89b4fa"
                                     }
                                 }
 
                                 PluginIconButton {
                                     icon: "󰅖"
-                                    size: Math.round(Scaler.s(22))
-                                    iconFontSize: Math.round(Scaler.s(12))
+                                    size: popup.ps(22)
+                                    iconFontSize: popup.ps(12)
                                     accentColor: "transparent"
-                                    textColor: ThemeBackend.red
+                                    textColor: popup.th ? popup.th.red : "#f38ba8"
                                     enabled: !(popup.main && popup.main.hotkeyBusy)
                                     onClicked: if (popup.main) popup.main.removeBind(modelData.combo)
                                 }
@@ -287,77 +325,42 @@ Popup {
                         }
                     }
 
-                    // 1-step Add Bind row: [ seconds ] [ + Add hotkey / Press keys... ]
+                    // 1-step Add Bind row with native PluginNumber
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: Math.round(Scaler.s(6))
+                        spacing: popup.ps(6)
                         visible: !!(popup.main && popup.main.hotkeySupported)
 
-                        Rectangle {
-                            implicitWidth: Math.round(Scaler.s(68))
-                            implicitHeight: Math.round(Scaler.s(32))
-                            radius: ThemeBackend.borderRadius
-                            color: ThemeBackend.surface1
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: Math.round(Scaler.s(6))
-                                anchors.rightMargin: Math.round(Scaler.s(6))
-                                spacing: 2
-
-                                TextInput {
-                                    id: secInput
-                                    Layout.fillWidth: true
-                                    text: String(popup.draftDuration)
-                                    color: ThemeBackend.text
-                                    font.family: ThemeBackend.fontFamily
-                                    font.pixelSize: Math.round(Scaler.s(12))
-                                    font.bold: true
-                                    horizontalAlignment: TextInput.AlignRight
-                                    verticalAlignment: TextInput.AlignVCenter
-                                    selectByMouse: true
-                                    validator: IntValidator { bottom: 5; top: 300 }
-                                    onTextEdited: {
-                                        var n = parseInt(text, 10);
-                                        if (!isNaN(n) && n >= 5 && n <= 300) popup.draftDuration = n;
-                                    }
-                                    onEditingFinished: {
-                                        popup.draftDuration = RH.clampDuration(text);
-                                        text = String(popup.draftDuration);
-                                    }
-                                }
-
-                                PluginText {
-                                    text: popup.tr("unit_s", "s")
-                                    textFormat: Text.PlainText
-                                    font.pixelSize: Math.round(Scaler.s(11))
-                                    color: ThemeBackend.subtext0
-                                }
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                acceptedButtons: Qt.NoButton
-                                onWheel: function(wheel) {
-                                    popup.draftDuration = wheel.angleDelta.y > 0
-                                        ? RH.nextDuration(popup.draftDuration)
-                                        : RH.prevDuration(popup.draftDuration);
-                                    secInput.text = String(popup.draftDuration);
-                                }
-                            }
+                        PluginNumber {
+                            id: durPicker
+                            plugin: popup.plugin
+                            implicitWidth: popup.ps(116)
+                            implicitHeight: popup.ps(32)
+                            from: 5
+                            to: 300
+                            stepSize: 5
+                            decimals: 0
+                            suffix: popup.tr("unit_s", "s")
+                            value: popup.draftDuration
+                            accentColor: popup.th ? popup.th.blue : "#89b4fa"
+                            onTriggered: popup.draftDuration = RH.clampDuration(Math.round(value))
                         }
 
                         PluginButton {
                             Layout.fillWidth: true
-                            implicitHeight: Math.round(Scaler.s(32))
-                            horizontalPadding: Math.round(Scaler.s(10))
-                            textFontSize: Math.round(Scaler.s(11))
+                            implicitHeight: popup.ps(32)
+                            horizontalPadding: popup.ps(10)
+                            textFontSize: popup.ps(11)
                             icon: popup.recordingBind ? "󰌌" : "󰐕"
                             text: popup.recordingBind
                                 ? popup.tr("bind_press", "Press keys…")
                                 : popup.tr("bind_add_btn", "Add hotkey")
-                            accentColor: popup.recordingBind ? ThemeBackend.mauve : ThemeBackend.surface1
-                            textColor: popup.recordingBind ? ThemeBackend.crust : ThemeBackend.text
+                            accentColor: popup.recordingBind
+                                ? (popup.th ? popup.th.mauve : "#cba6f7")
+                                : (popup.th ? popup.th.surface1 : "#45475a")
+                            textColor: popup.recordingBind
+                                ? (popup.th ? popup.th.crust : "#11111b")
+                                : (popup.th ? popup.th.text : "#cdd6f4")
                             enabled: !(popup.main && popup.main.hotkeyBusy)
                             onClicked: {
                                 popup.recordingBind = !popup.recordingBind;
@@ -371,9 +374,11 @@ Popup {
                         Layout.fillWidth: true
                         text: popup.main ? popup.main.hotkeyStatus : ""
                         textFormat: Text.PlainText
-                        font.pixelSize: Math.round(Scaler.s(10))
-                        color: (popup.main && popup.main.hotkeyError) ? ThemeBackend.red : ThemeBackend.green
-                        elide: Text.ElideRight
+                        font.pixelSize: popup.ps(10)
+                        color: (popup.main && popup.main.hotkeyError)
+                            ? (popup.th ? popup.th.red : "#f38ba8")
+                            : (popup.th ? popup.th.green : "#a6e3a1")
+                        wrapMode: Text.WordWrap
                     }
                 }
             }
@@ -381,43 +386,43 @@ Popup {
             // Recent replays header
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Math.round(Scaler.s(6))
+                spacing: popup.ps(6)
 
                 PluginText {
                     Layout.fillWidth: true
                     text: popup.tr("popup_recent", "Recent replays")
                     textFormat: Text.PlainText
-                    font.pixelSize: Math.round(Scaler.s(12))
+                    font.pixelSize: popup.ps(12)
                     font.bold: true
-                    color: ThemeBackend.subtext0
+                    color: popup.th ? popup.th.subtext0 : "#a6adc8"
                 }
 
                 PluginIconButton {
                     icon: "󰝰"
-                    size: Math.round(Scaler.s(26))
-                    iconFontSize: Math.round(Scaler.s(14))
-                    accentColor: ThemeBackend.surface0
-                    textColor: ThemeBackend.text
+                    size: popup.ps(26)
+                    iconFontSize: popup.ps(14)
+                    accentColor: popup.th ? popup.th.surface0 : "#313244"
+                    textColor: popup.th ? popup.th.text : "#cdd6f4"
                     onClicked: if (popup.main) popup.main.openFolder()
                 }
 
                 PluginIconButton {
                     icon: "󰑐"
-                    size: Math.round(Scaler.s(26))
-                    iconFontSize: Math.round(Scaler.s(14))
-                    accentColor: ThemeBackend.surface0
-                    textColor: ThemeBackend.text
+                    size: popup.ps(26)
+                    iconFontSize: popup.ps(14)
+                    accentColor: popup.th ? popup.th.surface0 : "#313244"
+                    textColor: popup.th ? popup.th.text : "#cdd6f4"
                     onClicked: if (popup.main) popup.main.refreshClips()
                 }
             }
 
-            // Recent clips list
+            // Recent clips list (always guaranteed visible space)
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.minimumHeight: Math.round(Scaler.s(96))
-                radius: ThemeBackend.borderRadius
-                color: ThemeBackend.surface0
+                Layout.minimumHeight: popup.ps(96)
+                radius: popup.radiusVal
+                color: popup.th ? popup.th.surface0 : "#313244"
                 clip: true
 
                 PluginText {
@@ -425,23 +430,25 @@ Popup {
                     visible: !popup.main || popup.main.recentClips.length === 0
                     text: popup.tr("popup_empty", "No saved replays yet")
                     textFormat: Text.PlainText
-                    font.pixelSize: Math.round(Scaler.s(12))
-                    color: ThemeBackend.subtext0
+                    font.pixelSize: popup.ps(12)
+                    color: popup.th ? popup.th.subtext0 : "#a6adc8"
                 }
 
                 ListView {
                     anchors.fill: parent
-                    anchors.margins: Math.round(Scaler.s(6))
-                    spacing: Math.round(Scaler.s(4))
+                    anchors.margins: popup.ps(6)
+                    spacing: popup.ps(4)
                     clip: true
+                    boundsBehavior: Flickable.StopAtBounds
                     model: popup.main ? popup.main.recentClips : []
 
                     delegate: Rectangle {
                         required property var modelData
+                        readonly property bool confirmingDelete: popup.pendingDeletePath === modelData.path
                         width: ListView.view.width
-                        height: Math.round(Scaler.s(42))
-                        radius: ThemeBackend.borderRadius
-                        color: rowMa.containsMouse ? ThemeBackend.surface1 : "transparent"
+                        height: popup.ps(42)
+                        radius: popup.radiusVal
+                        color: rowMa.containsMouse ? (popup.th ? popup.th.surface1 : "#45475a") : "transparent"
 
                         MouseArea {
                             id: rowMa
@@ -453,14 +460,14 @@ Popup {
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: Math.round(Scaler.s(8))
-                            anchors.rightMargin: Math.round(Scaler.s(6))
-                            spacing: Math.round(Scaler.s(8))
+                            anchors.leftMargin: popup.ps(8)
+                            anchors.rightMargin: popup.ps(6)
+                            spacing: popup.ps(8)
 
                             PluginIcon {
                                 text: "󰕧"
-                                font.pixelSize: Math.round(Scaler.s(16))
-                                color: ThemeBackend.blue
+                                font.pixelSize: popup.ps(16)
+                                color: popup.th ? popup.th.blue : "#89b4fa"
                             }
 
                             ColumnLayout {
@@ -471,37 +478,49 @@ Popup {
                                     Layout.fillWidth: true
                                     text: modelData.name
                                     textFormat: Text.PlainText
-                                    font.pixelSize: Math.round(Scaler.s(11))
+                                    font.pixelSize: popup.ps(11)
                                     font.bold: true
                                     elide: Text.ElideMiddle
                                 }
 
                                 PluginText {
                                     Layout.fillWidth: true
-                                    text: modelData.timeText + "  •  " + modelData.sizeText
+                                    text: confirmingDelete
+                                        ? popup.tr("clip_confirm_delete", "Click again to move to trash")
+                                        : (modelData.timeText + "  •  " + modelData.sizeText)
                                     textFormat: Text.PlainText
-                                    font.pixelSize: Math.round(Scaler.s(10))
-                                    color: ThemeBackend.subtext0
+                                    font.pixelSize: popup.ps(10)
+                                    color: confirmingDelete ? (popup.th ? popup.th.red : "#f38ba8") : (popup.th ? popup.th.subtext0 : "#a6adc8")
                                     elide: Text.ElideRight
                                 }
                             }
 
                             PluginIconButton {
                                 icon: "󰐊"
-                                size: Math.round(Scaler.s(26))
-                                iconFontSize: Math.round(Scaler.s(14))
-                                accentColor: ThemeBackend.surface1
-                                textColor: ThemeBackend.text
+                                size: popup.ps(26)
+                                iconFontSize: popup.ps(14)
+                                accentColor: popup.th ? popup.th.surface1 : "#45475a"
+                                textColor: popup.th ? popup.th.text : "#cdd6f4"
                                 onClicked: if (popup.main) popup.main.openClip(modelData.path)
                             }
 
                             PluginIconButton {
-                                icon: "󰆴"
-                                size: Math.round(Scaler.s(26))
-                                iconFontSize: Math.round(Scaler.s(13))
-                                accentColor: ThemeBackend.surface1
-                                textColor: ThemeBackend.red
-                                onClicked: if (popup.main) popup.main.deleteClip(modelData.path)
+                                icon: confirmingDelete ? "󰄬" : "󰆴"
+                                size: popup.ps(26)
+                                iconFontSize: popup.ps(13)
+                                accentColor: confirmingDelete ? (popup.th ? popup.th.red : "#f38ba8") : (popup.th ? popup.th.surface1 : "#45475a")
+                                textColor: confirmingDelete ? (popup.th ? popup.th.crust : "#11111b") : (popup.th ? popup.th.red : "#f38ba8")
+                                onClicked: {
+                                    if (!popup.main) return;
+                                    if (confirmingDelete) {
+                                        popup.pendingDeletePath = "";
+                                        deleteConfirmTimer.stop();
+                                        popup.main.deleteClip(modelData.path);
+                                    } else {
+                                        popup.pendingDeletePath = modelData.path;
+                                        deleteConfirmTimer.restart();
+                                    }
+                                }
                             }
                         }
                     }
