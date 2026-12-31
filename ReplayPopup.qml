@@ -156,17 +156,24 @@ Popup {
                 }
             }
 
-            // Primary Save Replay button
+            // Primary Save Replay button (dims clearly in Standby)
             PluginButton {
                 Layout.fillWidth: true
                 implicitHeight: popup.ps(36)
                 enabled: popup.armed && !(popup.main && popup.main.isSaving)
+                opacity: enabled ? 1.0 : 0.55
                 icon: popup.savedFlash ? "󰄬" : "󰆓"
                 text: popup.savedFlash
-                    ? popup.tr("btn_saved", "Replay saved!")
+                    ? popup.tr("btn_saved", "Replay saved")
                     : (popup.tr("btn_save_last", "Save last") + " " + (popup.main ? popup.main.shortDurationLabel(popup.main.durationSec) : "30s"))
-                accentColor: popup.savedFlash ? (popup.th ? popup.th.green : "#a6e3a1") : (popup.th ? popup.th.blue : "#89b4fa")
-                textColor: popup.th ? popup.th.crust : "#11111b"
+                accentColor: {
+                    if (popup.savedFlash) return popup.th ? popup.th.green : "#a6e3a1";
+                    if (!popup.armed) return popup.th ? popup.th.surface1 : "#45475a";
+                    return popup.th ? popup.th.blue : "#89b4fa";
+                }
+                textColor: (popup.armed || popup.savedFlash)
+                    ? (popup.th ? popup.th.crust : "#11111b")
+                    : (popup.th ? popup.th.subtext0 : "#a6adc8")
                 onClicked: if (popup.main) popup.main.save()
             }
 
@@ -367,6 +374,16 @@ Popup {
                                 if (popup.recordingBind) keyCatcher.forceActiveFocus();
                             }
                         }
+                    }
+
+                    PluginText {
+                        visible: !!(popup.main && !popup.main.hotkeySupported)
+                        Layout.fillWidth: true
+                        text: popup.tr("bind_manual_hint", "Bind manually in your WM config:") + " " + (popup.main ? popup.main.ipcSaveCommand : "")
+                        textFormat: Text.PlainText
+                        font.pixelSize: popup.ps(10)
+                        color: popup.th ? popup.th.subtext0 : "#a6adc8"
+                        wrapMode: Text.WrapAnywhere
                     }
 
                     PluginText {

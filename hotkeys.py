@@ -309,13 +309,116 @@ def _mango_has_duplicate_key(lines, mods, key):
     return False
 
 
+def _lua_eval_first_arg(expr, lua_vars):
+    """Evaluate a simple Lua string/concatenation expression like `mainMod .. " + Q"`."""
+    # Split on top-level `..` outside quotes
+    tokens = []
+    cur = []
+    in_q = ""
+    esc = False
+    i = 0
+    n = len(expr)
+    while i < n:
+        ch = expr[i]
+        if in_q:
+            cur.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == in_q:
+                in_q = ""
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_q = ch
+            cur.append(ch)
+            i += 1
+            continue
+        if ch == "." and i + 1 < n and expr[i + 1] == ".":
+            tokens.append("".join(cur).strip())
+            cur = []
+            i += 2
+            continue
+        cur.append(ch)
+        i += 1
+    if cur:
+        tokens.append("".join(cur).strip())
+
+    parts = []
+    for tok in tokens:
+        if not tok:
+            continue
+        if (len(tok) >= 2) and ((tok[0] == '"' and tok[-1] == '"') or (tok[0] == "'" and tok[-1] == "'")):
+            parts.append(tok[1:-1])
+        elif tok in lua_vars:
+            parts.append(lua_vars[tok])
+        elif tok.startswith("_G.") and tok[3:] in lua_vars:
+            parts.append(lua_vars[tok[3:]])
+        else:
+            # Handle inline fallback like `(_G.mainMod or "SUPER")`
+            m_or = re.search(r'\bor\s*["\']([^"\']+)["\']', tok)
+            if m_or:
+                parts.append(m_or.group(1))
+    return "".join(parts).strip()
+
+
+def _lua_extract_first_call_arg(s, open_paren_idx):
+    """Return substring inside `(...)` up to the first top-level comma or closing paren."""
+    in_q = ""
+    esc = False
+    depth = 0
+    start = open_paren_idx + 1
+    for i in range(start, len(s)):
+        ch = s[i]
+        if in_q:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == in_q:
+                in_q = ""
+            continue
+        if ch in ('"', "'"):
+            in_q = ch
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                return s[start:i].strip()
+            depth -= 1
+        elif ch == "," and depth == 0:
+            return s[start:i].strip()
+    return ""
+
+
 def _hypr_lua_has_duplicate_key(lines, mods, key):
     want = _norm_combo_key("+".join(mods + [_mango_key(key)]))
+    lua_vars = {"mainMod": "SUPER"}
     for ln in lines:
         s = ln.split("--", 1)[0].strip()
-        m = re.search(r'\bhl\.bind\w*\s*\(\s*["\']([^"\']+)["\']', s)
-        if m and _norm_combo_key(m.group(1)) == want:
-            return True
+        if not s:
+            continue
+        # Match `local mainMod = _G.mainMod or "SUPER"` or `local mainMod = "SUPER"` or `mainMod = "SUPER"`
+        mv = re.match(r'^(?:local\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$', s)
+        if mv:
+            vname = mv.group(1)
+            rhs = mv.group(2).strip()
+            m_lit = re.search(r'["\']([^"\']+)["\']', rhs)
+            if m_lit:
+                lua_vars[vname] = m_lit.group(1)
+    for ln in lines:
+        s = ln.split("--", 1)[0].strip()
+        if not s:
+            continue
+        for m in re.finditer(r'\bhl\.bind\w*\s*\(', s):
+            first_arg = _lua_extract_first_call_arg(s, m.end() - 1)
+            if not first_arg:
+                continue
+            resolved = _lua_eval_first_arg(first_arg, lua_vars)
+            if resolved and _norm_combo_key(resolved) == want:
+                return True
     return False
 
 

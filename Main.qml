@@ -460,7 +460,8 @@ PluginMain {
                 if (root.plugin) {
                     root.plugin.osd.show({
                         icon: "󰀦",
-                        label: msg,
+                        title: root.tr("name", "Instant replay"),
+                        text: msg,
                         color: root.themeColor("red", "#f38ba8")
                     });
                     root.plugin.notify(
@@ -495,10 +496,10 @@ PluginMain {
                 root.isStarting = false;
                 root.isRunning = true;
                 if (root.plugin) {
-                    var msg = root.tr("osd_started", "Replay armed") + " (" + root.shortDurationLabel(root.activeDuration) + ")";
                     root.plugin.osd.show({
                         icon: "󰑙",
-                        label: msg,
+                        title: root.tr("osd_started", "Replay armed"),
+                        text: root.shortDurationLabel(root.activeDuration),
                         color: root.themeColor("blue", "#89b4fa")
                     });
                 }
@@ -563,7 +564,8 @@ PluginMain {
         if (plugin) {
             plugin.osd.show({
                 icon: "󰄬",
-                label: tr("osd_saved", "Replay saved") + " (" + durLbl + ")",
+                title: tr("osd_saved", "Replay saved"),
+                text: durLbl,
                 color: themeColor("green", "#a6e3a1")
             });
             if (notifyOnSave) {

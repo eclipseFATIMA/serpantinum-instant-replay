@@ -85,12 +85,19 @@ SettingsCard {
                     Layout.fillWidth: true
                     implicitHeight: card.ps(34)
                     enabled: card.armed && !(card.main && card.main.isSaving)
+                    opacity: enabled ? 1.0 : 0.55
                     icon: card.savedFlash ? "󰄬" : "󰆓"
                     text: card.savedFlash
-                        ? card.tr("btn_saved", "Replay saved!")
+                        ? card.tr("btn_saved", "Replay saved")
                         : (card.tr("btn_save_last", "Save last") + " " + (card.main ? card.main.shortDurationLabel(card.main.durationSec) : "30s"))
-                    accentColor: card.savedFlash ? (card.th ? card.th.green : "#a6e3a1") : (card.th ? card.th.blue : "#89b4fa")
-                    textColor: card.th ? card.th.crust : "#11111b"
+                    accentColor: {
+                        if (card.savedFlash) return card.th ? card.th.green : "#a6e3a1";
+                        if (!card.armed) return card.th ? card.th.surface1 : "#45475a";
+                        return card.th ? card.th.blue : "#89b4fa";
+                    }
+                    textColor: (card.armed || card.savedFlash)
+                        ? (card.th ? card.th.crust : "#11111b")
+                        : (card.th ? card.th.subtext0 : "#a6adc8")
                     onClicked: if (card.main) card.main.save()
                 }
 

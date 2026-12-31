@@ -14,7 +14,7 @@ BarFace {
     padding: root.s(12)
     tooltip: {
         if (!main) return "Instant replay";
-        if (savedFlash) return main.tr("btn_saved", "Replay saved!");
+        if (savedFlash) return main.tr("btn_saved", "Replay saved");
         if (armed) return main.tr("status_armed", "Buffering") + " (" + durText + ")";
         return main.tr("name", "Instant replay") + " — " + main.tr("status_off", "Standby");
     }
