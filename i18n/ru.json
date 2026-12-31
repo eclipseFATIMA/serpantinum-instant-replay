@@ -14,7 +14,7 @@
   "status_armed": "Буфер активен",
   "status_off": "Выключен",
   "btn_save_last": "Сохранить последние",
-  "btn_saved": "Повтор сохранён!",
+  "btn_saved": "Повтор сохранён",
   "btn_folder": "Клипы",
   "card_desc": "Кольцевой буфер записи (ShadowPlay / Medal) через gpu-screen-recorder",
   "card_hotkey_hint": "Команда для хоткея:",

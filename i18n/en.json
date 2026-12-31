@@ -14,7 +14,7 @@
   "status_armed": "Buffering",
   "status_off": "Standby",
   "btn_save_last": "Save last",
-  "btn_saved": "Replay saved!",
+  "btn_saved": "Replay saved",
   "btn_folder": "Replays",
   "card_desc": "Rolling replay buffer (ShadowPlay / Medal style) using gpu-screen-recorder",
   "card_hotkey_hint": "Hotkey IPC:",
